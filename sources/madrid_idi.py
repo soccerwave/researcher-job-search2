@@ -47,6 +47,16 @@ _EXTERNAL_JOB_CUE_PATTERNS = (
 )
 
 _COUNT_RE = re.compile(r"Mostrando\s+(\d+)\s*[-–]\s*(\d+)\s+de\s+([\d.]+)\s+ofertas\s+activas", re.I)
+# Only an explicit zero-result statement can establish an empty first page.
+# Missing result counters and absent cards are NOT evidence of a complete feed.
+_ZERO_RESULTS_RE = re.compile(
+    r"(?:"
+    r"\b0\s+ofertas\s+activas\s+encontradas\b"
+    r"|\bno\s+se\s+han\s+encontrado\s+ofertas\b"
+    r"|\bno\s+hay\s+ofertas\s+activas\b"
+    r")",
+    re.I,
+)
 _POEM_ID_RE = re.compile(r"(?:poem_webapp/.+?ver-oferta/|ver-oferta/)(\d+)", re.I)
 _DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{4})\b")
 _REL_DATE_RE = re.compile(r"\bhace\s+\d+\s+(?:d[ií]as?|horas?|semanas?)\b", re.I)
@@ -196,6 +206,7 @@ def parse_listing_page(html: str, page_url: str = BOARD_URL) -> tuple[list[dict]
     shown_end = int(mcount.group(2)) if mcount else None
     total_active = int(mcount.group(3).replace(".", "")) if mcount else None
     expected_cards = (shown_end - shown_start + 1) if mcount and shown_end >= shown_start else None
+    explicit_zero_results = bool(_ZERO_RESULTS_RE.search(page_text))
 
     rows = []
     seen_keys = set()
@@ -267,6 +278,7 @@ def parse_listing_page(html: str, page_url: str = BOARD_URL) -> tuple[list[dict]
         "shown_start": shown_start,
         "shown_end": shown_end,
         "expected_cards": expected_cards,
+        "explicit_zero_results": explicit_zero_results,
     }
 
 
@@ -910,14 +922,20 @@ def collect(
 
                 diag["parsed_cards"] += len(parsed)
                 if not parsed:
-                    # Only treat an empty page as natural exhaustion when the portal
-                    # does not simultaneously report visible result rows.
-                    if page == 0 and (pdiag.get("total_active") or 0) > 0:
+                    # An empty later page may end pagination naturally. On the first
+                    # page, HTTP 200 and a missing result counter do NOT prove that
+                    # the portal has zero vacancies (e.g. transient fallback HTML).
+                    if page == 0 and not pdiag.get("explicit_zero_results"):
                         diag["coverage_complete"] = False
                         diag["first_page_parse_guard_triggered"] = True
-                        diag["coverage_warning"] = (
-                            "Madrid I+D+i reports active vacancies but the first page parser returned zero cards"
-                        )
+                        if (pdiag.get("total_active") or 0) > 0:
+                            diag["coverage_warning"] = (
+                                "Madrid I+D+i reports active vacancies but the first page parser returned zero cards"
+                            )
+                        else:
+                            diag["coverage_warning"] = (
+                                "Madrid I+D+i first page returned zero cards without explicit zero-result evidence"
+                            )
                     break
                 all_rows.extend(parsed)
             except Exception as exc:

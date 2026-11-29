@@ -225,7 +225,7 @@ def _coverage_complete(key: str, diag: dict, args) -> bool:
     if key == "institutions":
         return not diag.get("board_errors") and int(diag.get("truncated", 0) or 0) == 0
     if key == "madrid":
-        return bool(diag.get("coverage_complete", True)) and not diag.get("page_errors") and int(diag.get("truncated", 0) or 0) == 0
+        return diag.get("coverage_complete") is True and not diag.get("page_errors") and int(diag.get("truncated", 0) or 0) == 0
     if key in {"fbg", "fisabio", "fps", "iislafe"}:
         return bool(diag.get("coverage_complete", False)) and int(diag.get("truncated", 0) or 0) == 0
     return False

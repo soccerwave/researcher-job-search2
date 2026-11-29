@@ -158,3 +158,51 @@ def test_collect_accepts_current_job_item_page_when_expected_count_matches(monke
     assert diag["parsed_cards"] == 2
     assert diag["unique_cards"] == 2
     assert diag["page_card_counts"] == [2, 0]
+
+
+def test_collect_rejects_empty_first_page_without_result_counter(monkeypatch):
+    """Regression: 2026-11-27 returned HTTP 200, zero cards, unknown count."""
+    import sources.madrid_idi as madrid
+    from jobbot.production import _coverage_complete
+
+    fake = _MadridFakeSession({0: "<html><body>Temporarily unavailable</body></html>"})
+    monkeypatch.setattr(madrid, "make_retry_session", lambda **kwargs: fake)
+    diag = {}
+    jobs = madrid.collect(diagnostics=diag, max_pages=10, enrich_detail=False)
+    assert jobs == []
+    assert fake.calls == [0]
+    assert diag["pages_fetched"] == 1
+    assert diag["total_active_reported"] is None
+    assert diag["page_expected_counts"] == [None]
+    assert diag["page_card_counts"] == [0]
+    assert diag["coverage_complete"] is False
+    assert diag["first_page_parse_guard_triggered"] is True
+    assert "without explicit zero-result evidence" in diag["coverage_warning"]
+    assert _coverage_complete("madrid", diag, None) is False
+
+
+def test_collect_accepts_explicitly_empty_first_page(monkeypatch):
+    """An authoritative zero-result message is different from unknown coverage."""
+    import sources.madrid_idi as madrid
+    from jobbot.production import _coverage_complete
+
+    html = "<html><body><div class='view-empty'>No se han encontrado ofertas</div></body></html>"
+    fake = _MadridFakeSession({0: html})
+    monkeypatch.setattr(madrid, "make_retry_session", lambda **kwargs: fake)
+    diag = {}
+    jobs = madrid.collect(diagnostics=diag, max_pages=10, enrich_detail=False)
+    assert jobs == []
+    assert fake.calls == [0]
+    assert diag["coverage_complete"] is True
+    assert diag["first_page_parse_guard_triggered"] is False
+    assert _coverage_complete("madrid", diag, None) is True
+
+
+def test_collect_rejects_empty_first_page_with_unrecognized_message(monkeypatch):
+    import sources.madrid_idi as madrid
+
+    fake = _MadridFakeSession({0: "<html><body><div>Sin resultados</div></body></html>"})
+    monkeypatch.setattr(madrid, "make_retry_session", lambda **kwargs: fake)
+    diag = {}
+    assert madrid.collect(diagnostics=diag, enrich_detail=False) == []
+    assert diag["coverage_complete"] is False
